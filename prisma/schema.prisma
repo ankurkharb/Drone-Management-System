@@ -1,0 +1,258 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER & ORGANIZATION MODELS
+// ============================================
+
+model User {
+  id             String        @id @default(cuid())
+  name           String
+  email          String        @unique
+  password       String
+  role           UserRole      @default(OPERATOR)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([email])
+  @@index([organizationId])
+}
+
+enum UserRole {
+  ADMIN
+  OPERATOR
+  VIEWER
+}
+
+model Organization {
+  id        String    @id @default(cuid())
+  name      String
+  region    String
+  users     User[]
+  drones    Drone[]
+  missions  Mission[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([name])
+}
+
+// ============================================
+// DRONE FLEET MODELS
+// ============================================
+
+model Drone {
+  id             String        @id @default(cuid())
+  serialNumber   String        @unique
+  model          String
+  batteryLevel   Float         @default(100)
+  status         DroneStatus   @default(AVAILABLE)
+  latitude       Float?
+  longitude      Float?
+  altitude       Float?
+  lastHeartbeat  DateTime?
+  organizationId String
+  organization   Organization  @relation(fields: [organizationId], references: [id])
+  missionLogs    MissionLog[]
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([serialNumber])
+}
+
+enum DroneStatus {
+  AVAILABLE
+  IN_MISSION
+  MAINTENANCE
+  OFFLINE
+}
+
+// ============================================
+// MISSION MODELS
+// ============================================
+
+model Mission {
+  id                String        @id @default(cuid())
+  name              String
+  description       String?
+  areaGeojson       Json
+  patternType       PatternType
+  altitude          Float
+  speed             Float         @default(10) // m/s
+  overlapPercentage Float         @default(70)
+  status            MissionStatus @default(PLANNED)
+  startTime         DateTime?
+  endTime           DateTime?
+  estimatedDuration Int?          // in seconds
+  organizationId    String
+  organization      Organization  @relation(fields: [organizationId], references: [id])
+  waypoints         Waypoint[]
+  missionLogs       MissionLog[]
+  report            Report?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+enum PatternType {
+  GRID
+  CROSSHATCH
+  PERIMETER
+  CUSTOM
+}
+
+enum MissionStatus {
+  PLANNED
+  ACTIVE
+  PAUSED
+  COMPLETED
+  ABORTED
+  FAILED
+}
+
+// ============================================
+// WAYPOINT MODELS
+// ============================================
+
+model Waypoint {
+  id        String   @id @default(cuid())
+  missionId String
+  mission   Mission  @relation(fields: [missionId], references: [id], onDelete: Cascade)
+  latitude  Float
+  longitude Float
+  altitude  Float
+  sequence  Int
+  action    String?  // e.g., "HOVER", "CAPTURE", "TURN"
+  duration  Int?     // in seconds
+  createdAt DateTime @default(now())
+
+  @@index([missionId])
+  @@index([sequence])
+  @@unique([missionId, sequence])
+}
+
+// ============================================
+// MISSION LOGGING & TELEMETRY
+// ============================================
+
+model MissionLog {
+  id               String   @id @default(cuid())
+  missionId        String
+  mission          Mission  @relation(fields: [missionId], references: [id], onDelete: Cascade)
+  droneId          String
+  drone            Drone    @relation(fields: [droneId], references: [id])
+  status           String
+  progress         Float    @default(0) // 0-100
+  currentWaypoint  Int?
+  latitude         Float?
+  longitude        Float?
+  altitude         Float?
+  batteryLevel     Float?
+  speed            Float?
+  errorMessage     String?
+  timestamp        DateTime @default(now())
+
+  @@index([missionId])
+  @@index([droneId])
+  @@index([timestamp])
+}
+
+// ============================================
+// REPORTING MODELS
+// ============================================
+
+model Report {
+  id                String   @id @default(cuid())
+  missionId         String   @unique
+  mission           Mission  @relation(fields: [missionId], references: [id], onDelete: Cascade)
+  totalDistance     Float    // in meters
+  duration          Int      // in seconds
+  coverageArea      Float    // in square meters
+  completionRate    Float    // 0-100
+  waypointsCompleted Int
+  waypointsTotal    Int
+  averageSpeed      Float?   // m/s
+  averageBattery    Float?
+  incidents         Json?    // Array of incident objects
+  metadata          Json?    // Additional metrics
+  createdAt         DateTime @default(now())
+
+  @@index([missionId])
+  @@index([createdAt])
+}
+
+// ============================================
+// SYSTEM LOGS & ALERTS
+// ============================================
+
+model SystemLog {
+  id        String   @id @default(cuid())
+  level     LogLevel
+  category  String
+  message   String
+  metadata  Json?
+  userId    String?
+  timestamp DateTime @default(now())
+
+  @@index([level])
+  @@index([category])
+  @@index([timestamp])
+}
+
+enum LogLevel {
+  INFO
+  WARNING
+  ERROR
+  CRITICAL
+}
+
+model Alert {
+  id          String      @id @default(cuid())
+  type        AlertType
+  severity    AlertSeverity
+  title       String
+  message     String
+  droneId     String?
+  missionId   String?
+  acknowledged Boolean   @default(false)
+  acknowledgedBy String?
+  acknowledgedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([type])
+  @@index([severity])
+  @@index([acknowledged])
+  @@index([createdAt])
+}
+
+enum AlertType {
+  DRONE_OFFLINE
+  LOW_BATTERY
+  MISSION_FAILED
+  GEOFENCE_BREACH
+  COMMUNICATION_LOST
+  SYSTEM_ERROR
+}
+
+enum AlertSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
